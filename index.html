@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Geometry Dash Navegador</title>
+<style>
+body {
+  margin: 0;
+  overflow: hidden;
+  background-color: #111;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: 100vh;
+  font-family: Arial, sans-serif;
+  touch-action: manipulation;
+}
+#gameCanvas {
+  background-color: #1a1a1a;
+  border: 2px solid #333;
+  max-width: 100%;
+  box-shadow: 0 0 20px #0ff;
+}
+.button {
+  position: absolute;
+  padding: 12px 24px;
+  font-size: 22px;
+  background: #0ff;
+  color: #111;
+  border: none;
+  border-radius: 10px;
+  cursor: pointer;
+  box-shadow: 0 0 10px #0ff;
+}
+#startBtn { top: 50%; left: 50%; transform: translate(-50%, -50%);}
+#restartBtn { bottom: 50px; left: 50%; transform: translateX(-50%); display:none;}
+</style>
+</head>
+<body>
+
+<canvas id="gameCanvas" width="800" height="300"></canvas>
+<button id="startBtn" class="button">JOGAR</button>
+<button id="restartBtn" class="button">RECOMEÇAR</button>
+
+<script>
+// --- CONFIGURAÇÃO ---
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+const startBtn = document.getElementById("startBtn");
+const restartBtn = document.getElementById("restartBtn");
+
+let gameStarted = false;
+let gameOver = false;
+let score = 0;
+let gameSpeed = 6;
+const obstacles = [];
+const platforms = [];
+const particles = [];
+
+// Cores do jogador/cenário
+const colors = ["#0ff","#ff0","#ff69b4","#00f","#800080"];
+let currentColorIndex = 0;
+let playerColor = colors[currentColorIndex];
+
+// --- AUDIO ---
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+function playSound(type="jump"){
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.type = ["sine","square","triangle","sawtooth"][Math.floor(Math.random()*4)];
+    if(type==="jump") osc.frequency.setValueAtTime(300 + Math.random()*200, audioCtx.currentTime);
+    if(type==="hit") osc.frequency.setValueAtTime(120 + Math.random()*150, audioCtx.currentTime);
+    if(type==="score") osc.frequency.setValueAtTime(450 + Math.random()*300, audioCtx.currentTime);
+    gain.gain.setValueAtTime(0.2, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.2);
+    osc.start();
+    osc.stop(audioCtx.currentTime + 0.2);
+}
+
+// --- JOGADOR ---
+const player = {
+  x:50, y:150, width:30, height:50, color:playerColor,
+  velocityY:0, gravity:0.8, jumpForce:-15, isJumping:false,
+  draw(){
+    ctx.shadowColor = this.color; ctx.shadowBlur = 15;
+    ctx.fillStyle = this.color;
+    ctx.fillRect(this.x,this.y,this.width,this.height);
+    ctx.shadowBlur=0;
+    ctx.fillStyle="#000";
+    ctx.beginPath();
+    ctx.arc(this.x+10,this.y+15,3,0,Math.PI*2);
+    ctx.arc(this.x+20,this.y+15,3,0,Math.PI*2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(this.x+15,this.y+25,8,0.2*Math.PI,0.8*Math.PI);
+    ctx.stroke();
+  }
+};
+
+// --- PARTICULAS ---
+function createParticles(x,y,color){
+    for(let i=0;i<12;i++){
+        particles.push({x,y,radius:Math.random()*3+2,color,
+            velocityX:(Math.random()-0.5)*4,
+            velocityY:(Math.random()-0.5)*-4,
+            alpha:1
+        });
+    }
+}
+function updateParticles(){
+    for(let i=particles.length-1;i>=0;i--){
+        const p = particles[i];
+        p.x+=p.velocityX;
+        p.y+=p.velocityY;
+        p.alpha-=0.03;
+        ctx.shadowColor=p.color;
+        ctx.shadowBlur=10;
+        ctx.fillStyle=`rgba(255,255,255,${p.alpha})`;
+        ctx.beginPath();
+        ctx.arc(p.x,p.y,p.radius,0,Math.PI*2);
+        ctx.fill();
+        ctx.shadowBlur=0;
+        if(p.alpha<=0) particles.splice(i,1);
+    }
+}
+
+// --- OBSTACULOS ---
+function createObstacles(){
+    if(Math.random()<0.02 && obstacles.length<4){
+        const height = 30 + Math.random()*50;
+        obstacles.push({
+            x:canvas.width,
+            y:canvas.height-height,
+            width:30,
+            height:height,
+            color:"#f00",
+            type: Math.random()<0.5 ? "static":"moving",
+            direction:1,
+            speed: Math.random()*2+1
+        });
+    }
+    if(Math.random()<0.01 && platforms.length<2){
+        platforms.push({
+            x:canvas.width,
+            y:canvas.height-100,
+            width:100,
+            height:20,
+            color:"#0f0"
+        });
+    }
+}
+
+// --- FUNÇÕES DE JOGO ---
+function jump(){
+    if(!player.isJumping && !gameOver){
+        player.velocityY = player.jumpForce;
+        player.isJumping=true;
+        playSound("jump");
+        createParticles(player.x+player.width/2, player.y+player.height,player.color);
+    }
+}
+function hitObstacle(){
+    playSound("hit");
+    createParticles(player.x+player.width/2, player.y+player.height/2,"#f00");
+}
+function pointScore(){
+    playSound("score");
+    // mudar cor a cada 10 pontos
+    if(score>0 && score%10===0){
+        currentColorIndex = (currentColorIndex+1)%colors.length;
+        player.color = colors[currentColorIndex];
+    }
+}
+
+// --- REINICIAR ---
+function restartGame(){
+    obstacles.length=0; platforms.length=0; particles.length=0;
+    player.y=canvas.height/2; player.velocityY=0;
+    score=0; gameOver=false;
+    player.color = colors[0];
+    currentColorIndex = 0;
+    restartBtn.style.display="none";
+    startBtn.style.display="none";
+    gameStarted=true;
+    requestAnimationFrame(update);
+}
+
+// --- LOOP DO JOGO ---
+function update(){
+    if(!gameStarted || gameOver) return;
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    ctx.fillStyle="#1a1a1a"; ctx.fillRect(0,0,canvas.width,canvas.height);
+
+    // jogador
+    player.velocityY+=player.gravity;
+    player.y+=player.velocityY;
+    let onPlatform=false;
+    for(const plat of platforms){
+        if(player.x+player.width>plat.x && player.x<plat.x+plat.width &&
+           player.y+player.height>=plat.y && player.y+player.height<=plat.y+10){
+            onPlatform=true;
+            player.y=plat.y-player.height;
+            player.velocityY=0;
+            player.isJumping=false;
+        }
+    }
+    if(player.y+player.height>=canvas.height){
+        player.y=canvas.height-player.height;
+        player.velocityY=0;
+        player.isJumping=false;
+    } else if(!onPlatform) player.isJumping=true;
+    player.draw();
+
+    // obstáculos
+    for(let i=obstacles.length-1;i>=0;i--){
+        const ob=obstacles[i];
+        if(ob.type==="moving"){
+            ob.y += ob.direction * ob.speed;
+            if(ob.y<50 || ob.y+ob.height>canvas.height) ob.direction*=-1;
+        }
+        ob.x-=gameSpeed;
+        ctx.shadowColor="#f00"; ctx.shadowBlur=12;
+        ctx.fillStyle=ob.color;
+        ctx.fillRect(ob.x,ob.y,ob.width,ob.height);
+        ctx.shadowBlur=0;
+
+        // colisão real: apenas bate no bloco
+        if(player.x + player.width > ob.x && player.x < ob.x + ob.width &&
+           player.y + player.height > ob.y && player.y < ob.y + ob.height){
+            hitObstacle();
+            gameOver=true;
+            restartBtn.style.display="block";
+        }
+
+        if(ob.x+ob.width<0){ obstacles.splice(i,1); score++; pointScore();}
+    }
+
+    // plataformas
+    for(let i=platforms.length-1;i>=0;i--){
+        const plat=platforms[i];
+        plat.x-=gameSpeed;
+        ctx.shadowColor="#0f0"; ctx.shadowBlur=12;
+        ctx.fillStyle=plat.color;
+        ctx.fillRect(plat.x,plat.y,plat.width,plat.height);
+        ctx.shadowBlur=0;
+        if(plat.x+plat.width<0) platforms.splice(i,1);
+    }
+
+    createObstacles();
+    updateParticles();
+
+    // pontuação
+    ctx.fillStyle=player.color; ctx.font="22px Arial";
+    ctx.fillText("Pontos: "+score,20,30);
+
+    // game over
+    if(gameOver){
+        ctx.fillStyle="#f00"; ctx.font="40px Arial";
+        ctx.fillText("GAME OVER",canvas.width/2 - 120,canvas.height/2);
+        return;
+    }
+
+    requestAnimationFrame(update);
+}
+
+// --- EVENTOS ---
+document.addEventListener("keydown",e=>{ if(e.code==="Space"||e.key==="ArrowUp") jump(); });
+canvas.addEventListener("touchstart",e=>{ e.preventDefault(); jump(); });
+canvas.addEventListener("mousedown",jump);
+
+startBtn.addEventListener("click",()=>{ startBtn.style.display="none"; restartGame(); });
+restartBtn.addEventListener("click",restartGame);
+</script>
+</body>
+</html>
